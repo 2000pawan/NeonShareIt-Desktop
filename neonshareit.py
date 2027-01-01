@@ -1,6 +1,8 @@
 # © 2026 Pawan Yadav. All rights reserved.
 import hmac, json, math, os, queue, random, socket, sys, threading, time, uuid, webbrowser
 import tkinter as tk
+from http.client import HTTPConnection
+from urllib.parse import quote
 from tkinter import filedialog, ttk
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -24,6 +26,65 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 CARD, DIM, VIOLET = "#121735", "#8E9AC4", "#9D6BFF"
 SAVE = os.path.join(os.path.expanduser("~"), "Downloads", "NeonShareIt")
 outbox, ui, bad = {}, queue.Queue(), {}
+jobs, peer = queue.Queue(), None
+
+def call(target, method, path, body=None, size=0):
+    conn = HTTPConnection(target[0], PORT, timeout=60, blocksize=CHUNK)
+    conn.request(method, path, body, {"X-Pin": target[1], "Content-Length": str(size)})
+    r = conn.getresponse()
+    if r.status != 200:
+        raise OSError("Wrong PIN" if r.status == 403 else f"Error {r.status}")
+    return r
+
+def uploader():
+    while True:
+        target, name, extra = jobs.get()
+        try:
+            if "path" in extra:
+                with open(extra["path"], "rb") as f:
+                    call(target, "POST", "/upload?name=" + quote(name), f, os.fstat(f.fileno()).st_size).read()
+            else:
+                data = extra["text"].encode()
+                call(target, "POST", "/text", data, len(data)).read()
+            ui.put(("log", "Sent " + name))
+        except Exception as e:
+            ui.put(("log", f"Not sent: {name} ({e})"))
+
+def fetch(target, item):
+    if "text" in item:
+        ui.put(("text", item["text"]))
+        return
+    os.makedirs(SAVE, exist_ok=True)
+    path = free_path(item["name"])
+    part = path + f".{uuid.uuid4().hex}.part"
+    try:
+        r = call(target, "GET", "/file?id=" + quote(item["id"]))
+        size, got = int(r.headers["Content-Length"]), 0
+        with open(part, "wb") as f:
+            while data := r.read(CHUNK):
+                f.write(data); got += len(data)
+        if got != size: raise OSError("Incomplete file")
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part): os.remove(part)
+    ui.put(("log", "Received " + os.path.basename(path)))
+
+def poller():
+    last = None
+    while True:
+        target = peer
+        if target:
+            try:
+                for item in json.load(call(target, "GET", "/poll")):
+                    fetch(target, item)
+                    call(target, "POST", "/ack?id=" + quote(item["id"])).read()
+                state = "Connected to " + target[0]
+            except Exception as e:
+                state = f"Cannot reach {target[0]}: {e}"
+            if state != last:
+                ui.put(("log", state)); last = state
+        else: last = None
+        time.sleep(1.5)
 
 def free_path(name):
     name = os.path.basename(name.replace("\\", "/"))
@@ -104,9 +165,12 @@ def addresses():
     return [a for a in dict.fromkeys(found) if not a.startswith("127.")]
 
 def push(name, **extra):
+    if peer:
+        jobs.put((peer, name, extra))
+        return log("Sending: " + name)
     key = uuid.uuid4().hex
     outbox[key] = {"id": key, "name": name, **extra}
-    log("Waiting for phone: " + name)
+    log("Waiting for the other device: " + name)
 
 def log(line):
     box.insert(0, line)
@@ -333,6 +397,21 @@ for title, value, color in (("Laptop IP", ", ".join(addresses()) or "Connect to 
     col = tk.Frame(top, bg=CARD); col.pack(side="left", expand=True)
     tk.Label(col, text=title, bg=CARD, fg=DIM).pack()
     tk.Label(col, text=value, bg=CARD, fg=color, font=("Segoe UI", 20, "bold")).pack()
+join = tk.Frame(share, bg=BG); join.pack(pady=(0, 10))
+fields = []
+for title, width in (("Other device IP", 16), ("PIN", 8)):
+    tk.Label(join, text=title, bg=BG, fg=DIM).pack(side="left", padx=4)
+    e = tk.Entry(join, width=width, bg=CARD, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 12))
+    e.pack(side="left", padx=4, ipady=4); fields.append(e)
+def connect():
+    global peer
+    ip, code = (f.get().strip() for f in fields)
+    peer = (ip, code) if ip and code else None
+    log("Connecting…" if peer else "Enter the IP and PIN")
+def disconnect():
+    global peer
+    peer = None; log("Disconnected. Others can connect to this laptop.")
+button(join, "Connect", connect); button(join, "Disconnect", disconnect, DIM)
 hero = tk.Button(share, text="↑  Send files", command=send_files, bg=VIOLET, fg=BG, activebackground=PINK,
                  relief="flat", cursor="hand2", font=("Segoe UI", 20, "bold"), pady=18)
 hero.pack(fill="x", padx=16)
@@ -350,4 +429,5 @@ try:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 except OSError:
     log(f"Port {PORT} is busy. Close the other NeonShareIt window and reopen.")
+for worker in (uploader, poller): threading.Thread(target=worker, daemon=True).start()
 pump(); root.mainloop()

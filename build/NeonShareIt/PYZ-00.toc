@@ -1,4 +1,4 @@
-('E:\\NeonShareIt\\desktop\\build\\NeonShareIt\\PYZ-00.pyz',
+('E:\\NeonShareIt\\desktop\\NeonShareIt-Desktop\\build\\NeonShareIt\\PYZ-00.pyz',
  [('PIL',
    'C:\\Users\\pawan\\AppData\\Local\\Programs\\Python\\Python312\\Lib\\site-packages\\PIL\\__init__.py',
    'PYMODULE'),
