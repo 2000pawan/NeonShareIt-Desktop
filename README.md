@@ -16,11 +16,12 @@ You need **both** apps.
 
 **Windows**
 
-<img src="docs/desktop.png" width="600" alt="Illustration of the Windows app">
+<img src="docs/desktop1.png" width="600" alt="Illustration of the Windows app">
 
 **Android**
 
-<img src="docs/android.png" width="280" alt="Illustration of the Android app">
+<img src="docs/android2.png" width="280" alt="Illustration of the Android app">
+<img src="docs/android1.png" width="280" alt="Illustration of the Android app">
 
 ## How It Works
 
